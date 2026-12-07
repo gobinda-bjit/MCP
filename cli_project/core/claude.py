@@ -1,64 +1,66 @@
-from anthropic import Anthropic
-from anthropic.types import Message
+import asyncio
+import json
+import os
+import shutil
 
 
 class Claude:
-    def __init__(self, model: str):
-        self.client = Anthropic()
+    """Sends chat turns to the locally installed, logged-in Claude Code CLI.
+
+    Each turn runs `claude -p`. Claude Code connects to the given MCP servers
+    and calls their tools itself, using your Claude login instead of
+    ANTHROPIC_API_KEY. Turns are linked with `--resume <session_id>`.
+    """
+
+    def __init__(self, model: str, mcp_servers: dict[str, dict]):
+        self.executable = shutil.which("claude")
+        if not self.executable:
+            raise RuntimeError("Claude CLI ('claude') not found on PATH")
+        self.mcp_config = json.dumps({"mcpServers": mcp_servers})
+        # "mcp__<server>" allows every tool of that server without asking.
+        self.allowed_tools = [f"mcp__{name}" for name in mcp_servers]
         self.model = model
+        self.session_id = None
 
-    def add_user_message(self, messages: list, message):
-        user_message = {
-            "role": "user",
-            "content": message.content
-            if isinstance(message, Message)
-            else message,
-        }
-        messages.append(user_message)
+    async def chat(self, prompt: str) -> str:
+        args = [
+            self.executable, "-p",
+            "--output-format", "json",
+            "--mcp-config", self.mcp_config,
+            "--strict-mcp-config",  # only the servers above
+            "--tools", "",  # no built-in tools, only MCP tools
+            "--allowedTools", *self.allowed_tools,
+            "--append-system-prompt",
+            "Documents (for example report.pdf) are not files on disk: "
+            "read and edit them only with the MCP tools.",
+        ]
+        if self.model:
+            args += ["--model", self.model]
+        if self.session_id:
+            args += ["--resume", self.session_id]
 
-    def add_assistant_message(self, messages: list, message):
-        assistant_message = {
-            "role": "assistant",
-            "content": message.content
-            if isinstance(message, Message)
-            else message,
-        }
-        messages.append(assistant_message)
+        # Without this, a key loaded from .env would be used instead of
+        # your Claude login.
+        env = os.environ.copy()
+        env.pop("ANTHROPIC_API_KEY", None)
 
-    def text_from_message(self, message: Message):
-        return "\n".join(
-            [block.text for block in message.content if block.type == "text"]
+        process = await asyncio.create_subprocess_exec(
+            *args,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
         )
+        stdout, stderr = await process.communicate(prompt.encode("utf-8"))
 
-    def chat(
-        self,
-        messages,
-        system=None,
-        temperature=1.0,
-        stop_sequences=[],
-        tools=None,
-        thinking=False,
-        thinking_budget=1024,
-    ) -> Message:
-        params = {
-            "model": self.model,
-            "max_tokens": 8000,
-            "messages": messages,
-            "temperature": temperature,
-            "stop_sequences": stop_sequences,
-        }
+        try:
+            data = json.loads(stdout.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            raise RuntimeError(
+                f"Claude CLI failed: {stderr.decode('utf-8', errors='replace')}"
+            )
 
-        if thinking:
-            params["thinking"] = {
-                "type": "enabled",
-                "budget_tokens": thinking_budget,
-            }
-
-        if tools:
-            params["tools"] = tools
-
-        if system:
-            params["system"] = system
-
-        message = self.client.messages.create(**params)
-        return message
+        self.session_id = data.get("session_id", self.session_id)
+        if data.get("is_error"):
+            raise RuntimeError(f"Claude CLI error: {data.get('result')}")
+        return data.get("result", "")

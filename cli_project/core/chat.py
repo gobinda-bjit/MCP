@@ -1,6 +1,5 @@
 from core.claude import Claude
 from mcp_client import MCPClient
-from core.tools import ToolManager
 from anthropic.types import MessageParam
 
 
@@ -17,31 +16,17 @@ class Chat:
         self,
         query: str,
     ) -> str:
-        final_text_response = ""
-
+        start = len(self.messages)
         await self._process_query(query)
 
-        while True:
-            response = self.claude_service.chat(
-                messages=self.messages,
-                tools=await ToolManager.get_all_tools(self.clients),
-            )
+        # The Claude CLI remembers earlier turns, so send only the new
+        # messages. It calls the MCP tools itself and returns the answer.
+        prompt = "\n\n".join(
+            m["content"] if isinstance(m["content"], str)
+            else "\n".join(b.get("text", "") for b in m["content"])
+            for m in self.messages[start:]
+        )
+        final_text_response = await self.claude_service.chat(prompt)
 
-            self.claude_service.add_assistant_message(self.messages, response)
-
-            if response.stop_reason == "tool_use":
-                print(self.claude_service.text_from_message(response))
-                tool_result_parts = await ToolManager.execute_tool_requests(
-                    self.clients, response
-                )
-
-                self.claude_service.add_user_message(
-                    self.messages, tool_result_parts
-                )
-            else:
-                final_text_response = self.claude_service.text_from_message(
-                    response
-                )
-                break
-
+        self.messages.append({"role": "assistant", "content": final_text_response})
         return final_text_response

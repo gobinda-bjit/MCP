@@ -14,18 +14,12 @@ load_dotenv()
 
 # Anthropic Config
 claude_model = os.getenv("CLAUDE_MODEL", "")
-anthropic_api_key = os.getenv("ANTHROPIC_API_KEY", "")
 
 
 assert claude_model, "Error: CLAUDE_MODEL cannot be empty. Update .env"
-assert anthropic_api_key, (
-    "Error: ANTHROPIC_API_KEY cannot be empty. Update .env"
-)
 
 
 async def main():
-    claude_service = Claude(model=claude_model)
-
     server_scripts = sys.argv[1:]
     clients = {}
 
@@ -34,6 +28,12 @@ async def main():
         if os.getenv("USE_UV", "0") == "1"
         else ("python", ["mcp_server.py"])
     )
+
+    # Messages go to your logged-in Claude CLI, which runs these MCP servers.
+    mcp_servers = {"documents": {"command": command, "args": args}}
+    for i, server_script in enumerate(server_scripts):
+        mcp_servers[f"server_{i}"] = {"command": "uv", "args": ["run", server_script]}
+    claude_service = Claude(model=claude_model, mcp_servers=mcp_servers)
 
     async with AsyncExitStack() as stack:
         doc_client = await stack.enter_async_context(
