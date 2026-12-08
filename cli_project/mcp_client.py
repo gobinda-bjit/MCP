@@ -1,5 +1,7 @@
 import sys
 import asyncio
+import json
+from pydantic import AnyUrl
 from typing import Optional, Any
 from contextlib import AsyncExitStack
 from mcp import ClientSession, StdioServerParameters, types
@@ -51,16 +53,21 @@ class MCPClient:
         return await self.session().call_tool(tool_name,tool_input)
 
     async def list_prompts(self) -> list[types.Prompt]:
-        # TODO: Return a list of prompts defined by the MCP server
-        return []
+        result = await self.session().list_prompts()
+        return result.prompts
 
     async def get_prompt(self, prompt_name, args: dict[str, str]):
-        # TODO: Get a particular prompt defined by the MCP server
-        return []
+        result = await self.session().get_prompt(prompt_name,args)
+        return result.messages
 
     async def read_resource(self, uri: str) -> Any:
-        # TODO: Read a resource, parse the contents and return it
-        return []
+        result = await self.session().read_resource(AnyUrl(uri))
+        resources = result.contents[0]
+
+        if isinstance(resources, types.TextResourceContents):
+            if resources.mimeType == "application/json" :
+                return json.loads(resources.text)
+        return resources.text
 
     async def cleanup(self):
         await self._exit_stack.aclose()
@@ -81,7 +88,8 @@ async def main():
         command="uv",
         args=["run", "mcp_server.py"],
     ) as _client:
-        result = await _client.list_tools()
+        #result = await _client.list_tools()
+        result = await _client.read_resource("docs://documents/spec.txt")
         print(result)
 
 

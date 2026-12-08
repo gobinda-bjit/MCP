@@ -77,11 +77,17 @@ To test the Python client instead, run:
 uv run mcp_client.py
 ```
 
-It starts the server, lists its tools and prints them (`read_doc_content` and `edit_document`).
+It starts the server, reads the resource `docs://documents/spec.txt` and prints it:
 
-## 5. Tools in `mcp_server.py`
+```
+These specifications define the technical requirements for the equipment.
+```
 
-The server (`FastMCP("DocumentMCP")`) provides two tools:
+To print the tools instead, uncomment `result = await _client.list_tools()` in `main()` in `mcp_client.py`.
+
+## 5. Tools, resources and prompts in `mcp_server.py`
+
+The server (`FastMCP("DocumentMCP")`) provides two tools, two resources (5.4) and one prompt (5.5):
 
 | Tool | Python function | Description |
 |------|-----------------|-------------|
@@ -158,6 +164,35 @@ The documents are defined in the `docs` dictionary in `mcp_server.py`:
 
 To add a document, add a new `"id": "content"` entry to `docs`.
 
+### 5.4 Resources
+
+Resources are read-only data that the client reads directly, without asking Claude. The chat app uses them for `@document` mentions.
+
+| URI | Python function | MIME type | Returns |
+|-----|-----------------|-----------|---------|
+| `docs://documents` | `list_docs` | `application/json` | List of all document ids |
+| `docs://documents/{doc_id}` | `fetch_doc` | `text/plain` | Content of one document. Error `Doc with id <doc_id> not found` if it does not exist. |
+
+Examples:
+
+| Read | Result |
+|------|--------|
+| `docs://documents` | `["deposition.md", "report.pdf", "financials.docx", "outlook.pdf", "plan.md", "spec.txt"]` |
+| `docs://documents/spec.txt` | `These specifications define the technical requirements for the equipment.` |
+
+`MCPClient.read_resource()` in `mcp_client.py` parses `application/json` resources into Python objects and returns other resources as text.
+
+### 5.5 Prompts
+
+Prompts are ready-made instructions. In the chat app, you run them as `/` commands.
+
+| Prompt | Python function | Argument | Description |
+|--------|-----------------|----------|-------------|
+| `format` | `format_document` | `doc_id`: id of the document to format | Rewrites the content of the document in Markdown format. |
+
+The `format` prompt tells Claude to rewrite the document with Markdown headers, bullet points and tables, save it with the `edit_document` tool, and reply with the final version of the document.
+
+
 ## 6. Chat with your documents (`main.py` + Claude CLI)
 
 Complete step 3 first, then run:
@@ -179,15 +214,42 @@ Claude can also edit documents, for example `> In plan.md, replace "steps" with 
 
 To connect more MCP servers, pass their scripts: `uv run main.py other_server.py`.
 
+### Mention a document with `@`
+
+Type `@` followed by a document id. Press Tab to complete the id.
+
+```
+> Tell me about @report.pdf
+
+Response:
+The report details the state of a 20m condenser tower.
+```
+
+The app reads the document through the `docs://documents/{doc_id}` resource and adds its content to your message, so Claude does not need to call a tool to read it.
+
+### Run a prompt with `/`
+
+Type `/` followed by the prompt name and a document id. Press Tab to complete the command.
+
+```
+> /format plan.md
+```
+
+Claude rewrites `plan.md` in Markdown, saves it with `edit_document`, and shows the new version.
+
 ### How it works
 
 1. `main.py` lists the MCP servers to use (`documents` → `mcp_server.py`) and creates `Claude` (`core/claude.py`).
-2. For each message, `Chat.run()` (`core/chat.py`) sends the new text to `Claude.chat()`.
-3. `Claude.chat()` runs `claude -p` with:
+2. `main.py` also starts its own `MCPClient`. At startup it reads `docs://documents` for `@` completion and lists the prompts for `/` completion.
+3. For each message, `CliChat` (`core/cli_chat.py`) prepares the text:
+   - `@doc_id`: reads the document with `read_resource()` and adds it to the message
+   - `/format doc_id`: gets the prompt's messages with `get_prompt()` and uses them as the message
+4. `Chat.run()` (`core/chat.py`) sends the new text to `Claude.chat()`.
+5. `Claude.chat()` runs `claude -p` with:
    - `--mcp-config` and `--strict-mcp-config`: use only this project's MCP servers
    - `--tools ""` and `--allowedTools mcp__documents`: only the document tools, without permission prompts
    - `--model`: the model from `CLAUDE_MODEL`
    - `--resume <session_id>`: from the second message on, so Claude remembers the conversation
-4. The CLI uses your saved login, starts its own copy of `mcp_server.py`, calls `read_doc_content` or `edit_document` as needed, and returns the final answer as JSON.
-5. `main.py` prints the answer as `Response:`.
+6. The CLI uses your saved login, starts its own copy of `mcp_server.py`, calls `read_doc_content` or `edit_document` as needed, and returns the final answer as JSON.
+7. `main.py` prints the answer as `Response:`.
 
