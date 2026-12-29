@@ -28,9 +28,17 @@ async def main():
         if os.getenv("USE_UV", "0") == "1"
         else ("python", ["mcp_server.py"])
     )
+    github_command, github_args = (
+        ("uv", ["run", "github_server.py"])
+        if os.getenv("USE_UV", "0") == "1"
+        else ("python", ["github_server.py"])
+    )
 
     # Messages go to your logged-in Claude CLI, which runs these MCP servers.
-    mcp_servers = {"documents": {"command": command, "args": args}}
+    mcp_servers = {
+        "documents": {"command": command, "args": args},
+        "github": {"command": github_command, "args": github_args},
+    }
     for i, server_script in enumerate(server_scripts):
         mcp_servers[f"server_{i}"] = {"command": "uv", "args": ["run", server_script]}
     claude_service = Claude(model=claude_model, mcp_servers=mcp_servers)
@@ -40,6 +48,12 @@ async def main():
             MCPClient(command=command, args=args)
         )
         clients["doc_client"] = doc_client
+
+        # GitHub server: its prompts can be run as /commands.
+        github_client = await stack.enter_async_context(
+            MCPClient(command=github_command, args=github_args)
+        )
+        clients["github_client"] = github_client
 
         for i, server_script in enumerate(server_scripts):
             client_id = f"client_{i}_{server_script}"

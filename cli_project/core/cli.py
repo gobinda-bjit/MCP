@@ -29,7 +29,7 @@ class CommandAutoSuggest(AutoSuggest):
         if len(parts) == 1:
             cmd = parts[0]
 
-            if cmd in self.prompt_dict:
+            if cmd in self.prompt_dict and self.prompt_dict[cmd].arguments:
                 prompt = self.prompt_dict[cmd]
                 return Suggestion(f" {prompt.arguments[0].name}")
 

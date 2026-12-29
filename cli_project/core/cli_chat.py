@@ -19,7 +19,22 @@ class CliChat(Chat):
         self.doc_client: MCPClient = doc_client
 
     async def list_prompts(self) -> list[Prompt]:
-        return await self.doc_client.list_prompts()
+        prompts = await self.doc_client.list_prompts()
+        # Prompts of the other servers (for example GitHub), for completion.
+        prompts += [p for _, p in await self._other_prompts()]
+        return prompts
+
+    async def _other_prompts(self) -> list[Tuple[MCPClient, Prompt]]:
+        """Prompts of every server except the documents server."""
+        result = []
+        for client in self.clients.values():
+            if client is self.doc_client:
+                continue
+            try:
+                result += [(client, p) for p in await client.list_prompts()]
+            except Exception:
+                pass  # a server without prompts
+        return result
 
     async def list_docs_ids(self) -> list[str]:
         return await self.doc_client.read_resource("docs://documents")
@@ -55,9 +70,23 @@ class CliChat(Chat):
         words = query.split()
         command = words[0].replace("/", "")
 
-        messages = await self.doc_client.get_prompt(
-            command, {"doc_id": words[1]}
-        )
+        doc_prompts = [p.name for p in await self.doc_client.list_prompts()]
+        other = [
+            (client, p)
+            for client, p in await self._other_prompts()
+            if p.name == command
+        ]
+
+        if command not in doc_prompts and other:
+            # Prompt of another server: the words after the command fill
+            # its arguments in order, e.g. /review_pr my-repo 12
+            client, prompt = other[0]
+            names = [a.name for a in prompt.arguments or []]
+            messages = await client.get_prompt(command, dict(zip(names, words[1:])))
+        else:
+            messages = await self.doc_client.get_prompt(
+                command, {"doc_id": words[1]}
+            )
 
         self.messages += convert_prompt_messages_to_message_params(messages)
         return True
